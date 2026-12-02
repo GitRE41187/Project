@@ -103,7 +103,7 @@ Hub นี้เป็นศูนย์กลางการสื่อสา�
 - **`RobotsController`** — `available` (หุ่นที่พร้อม), `select` (เลือกหุ่นสำหรับ session)
 - **`ControlController`** — ฮับควบคุมสนาม: ตรวจสอบ **booking ที่ active** ก่อนอนุญาตอัปโหลด/รันคำสั่ง, ส่งคำสั่งไป Pi ผ่าน broker, จัดการโค้ดตัวอย่าง (`StaticCodesCatalogService`), บันทึก `EXECUTION_LOGS`
 - **`LogsController`** — ผู้ใช้ดู log ของตนเอง, แอดมินดูทั้งระบบ
-- **`UploadsController`** — บันทึก metadata การอัปโหลดไฟล์ (เชื่อม `USERS`)
+- **`UploadsController`** — ส่งไฟล์ไปเก็บบน Pi (`upload_code`), ลิสต์/ลบไฟล์บนรถ และบันทึกการอัปโหลดที่สำเร็จลง `UPLOADS` กับ `EXECUTION_LOGS`
 
 ### 4.6 Frontend (`wwwroot`)
 
@@ -116,6 +116,7 @@ Hub นี้เป็นศูนย์กลางการสื่อสา�
 
 - **`StaticCodesCatalogService`** — จัดการโฟลเดอร์ `static_codes` (สคริปต์ตัวอย่าง) ร่วมกับ `manifest.json` สำหรับชื่อเรื่อง/คำอธิบายภาษาไทย
 - **`AppTimeService`** — ทำให้การเปรียบเทียบเวลาคิวสอดคล้องกับเขตเวลาที่ตั้งค่าในระบบ
+- **`BookingExpiryService`** — บริการเบื้องหลัง (ทุก 30 วินาที ตั้งค่าได้ที่ `Booking:ExpirySweepSeconds`) ปรับสถานะการจองตามเวลา และเมื่อผู้ใช้ที่ถือรถไม่มีการจองที่ใช้งานอยู่แล้ว (หมดเวลาหรือยกเลิก) จะสั่งปิดกล้อง หยุดโค้ด คืนรถ และ broadcast `RobotStatusUpdate` การยกเลิกการจองที่ active เรียกขั้นตอนเดียวกันทันที
 
 ---
 

@@ -94,6 +94,54 @@ public class UploadsController : ControllerBase
         return null;
     }
 
+    /// <summary>The name the robot saved the file under (it sanitises the original name), if it reported one.</summary>
+    private static string? StoredFilename(JsonElement? payload)
+    {
+        if (payload is { ValueKind: JsonValueKind.Object } p &&
+            p.TryGetProperty("filename", out var fn) && fn.ValueKind == JsonValueKind.String)
+            return fn.GetString();
+        return null;
+    }
+
+    /// <summary>
+    /// Writes the upload to UPLOADS (admin "total uploads" counts this table) and to EXECUTION_LOGS.
+    /// The file is already on the robot at this point, so a database error is logged and not returned.
+    /// </summary>
+    private async Task RecordUploadAsync(int userId, int bookingId, RobotCar car, string originalFilename, string? storedFilename, long size)
+    {
+        try
+        {
+            var original = Path.GetFileName(originalFilename);
+            if (original.Length > 255) original = original[..255];
+            var stored = string.IsNullOrWhiteSpace(storedFilename) ? original : storedFilename;
+            // Where the Pi agent keeps it: user_codes/user_<id>/<name> on that robot.
+            var path = $"{car.CarId}:user_codes/user_{userId}/{stored}";
+            if (path.Length > 500) path = path[..500];
+
+            await using var conn = await _db.GetConnectionAsync();
+            await using (var insert = new NpgsqlCommand(
+                "INSERT INTO UPLOADS (user_id, original_filename, file_path, file_size) VALUES (@uid, @name, @path, @size)", conn))
+            {
+                insert.Parameters.AddWithValue("@uid", userId);
+                insert.Parameters.AddWithValue("@name", original);
+                insert.Parameters.AddWithValue("@path", path);
+                insert.Parameters.AddWithValue("@size", size);
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            await using var log = new NpgsqlCommand(
+                "INSERT INTO EXECUTION_LOGS (user_id, booking_id, action, details) VALUES (@uid, @bid, 'upload', @d)", conn);
+            log.Parameters.AddWithValue("@uid", userId);
+            log.Parameters.AddWithValue("@bid", bookingId);
+            log.Parameters.AddWithValue("@d", $"Code uploaded to {car.Name}: {original}");
+            await log.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not record upload for user {UserId} ({Filename})", userId, originalFilename);
+        }
+    }
+
     [HttpPost("upload")]
     [Authorize]
     [Consumes("multipart/form-data")]
@@ -115,10 +163,13 @@ public class UploadsController : ControllerBase
         if (codeFile.Length > maxSize)
             return BadRequest(new { error = "File too large" });
 
-        var blocked = await RequireBookingAndSelectedCarAsync(userId.Value);
-        if (blocked != null) return blocked;
+        var booking = await GetActiveBooking(userId.Value);
+        if (booking == null)
+            return StatusCode(403, new { error = "No active booking. Please book a slot and check in." });
 
-        var car = (await _robotService.GetUserCarAsync(userId.Value))!;
+        var car = await _robotService.GetUserCarAsync(userId.Value);
+        if (car == null)
+            return StatusCode(403, new { error = "No robot car selected. Please select a robot car first." });
 
         await using var ms = new MemoryStream();
         await codeFile.CopyToAsync(ms);
@@ -140,6 +191,7 @@ public class UploadsController : ControllerBase
             }
 
             _logger.LogInformation("Upload to robot success. user={UserId}, car={CarId}, filename={Filename}", userId.Value, car.CarId, codeFile.FileName);
+            await RecordUploadAsync(userId.Value, booking.Value.bookingId, car, codeFile.FileName, StoredFilename(result.Payload), codeFile.Length);
             var piResponse = ParseResultPayload(result.Payload);
             return Ok(new { message = "File uploaded to robot successfully", robotCar = car.Name, piResponse });
         }

@@ -117,8 +117,18 @@ python app.py
 
 | ส่วน | Config |
 |------|--------|
-| **backend-aspnet** | `ConnectionStrings:Default`, `Jwt:Secret`, `ClientUrl` |
+| **backend-aspnet** | `ConnectionStrings:Default`, `Jwt:Secret`, `ClientUrl`, `Booking:ExpirySweepSeconds` (ค่าเริ่มต้น 30) |
 | **raspberry-pi** | `SERVER_URL`, `ROBOT_CAR_ID`, `ROBOT_CAR_NAME`, `ROBOT_CAR_IP`, `ROBOT_CAR_PORT` |
+
+## การคืนรถอัตโนมัติเมื่อหมดเวลาจอง
+
+Backend มีบริการเบื้องหลัง `BookingExpiryService` ทำงานทุก `Booking:ExpirySweepSeconds` วินาที (ค่าเริ่มต้น 30, ตั้งผ่าน env ได้ด้วย `Booking__ExpirySweepSeconds`):
+
+- ปรับสถานะการจองตามเวลา (`pending` → `active` → `done`) โดยไม่ต้องรอให้มีคนเปิดหน้าเว็บ
+- ถ้าผู้ใช้ที่ถือรถอยู่ไม่มีการจองที่ครอบคลุมเวลาปัจจุบันแล้ว (หมดเวลาหรือยกเลิกการจอง) ระบบจะสั่ง `camera_stop` และ `stop` ไปที่รถ คืนรถเป็น `available` บันทึกลง `EXECUTION_LOGS` และแจ้งทุกหน้าเว็บผ่าน `RobotStatusUpdate`
+- การยกเลิกการจองที่กำลังใช้งานอยู่จะเรียกขั้นตอนเดียวกันทันที ไม่ต้องรอรอบถัดไป
+
+การอัปโหลดไฟล์ผ่าน `POST /api/uploads/upload` ที่สำเร็จจะถูกบันทึกลงตาราง `UPLOADS` (ใช้นับ "อัปโหลดทั้งหมด" ในหน้าแอดมิน) และ `EXECUTION_LOGS`
 
 ## การรันโค้ดผู้ใช้แบบแยกสภาพแวดล้อม (Sandbox + ติดตั้ง package อัตโนมัติ)
 

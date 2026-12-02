@@ -243,6 +243,27 @@ public class RobotConnectionService
         return true;
     }
 
+    /// <summary>
+    /// Releases a robot whoever holds it. Used when the holder's booking is over, so it
+    /// does not check the caller the way <see cref="ReleaseRobotAsync"/> does.
+    /// </summary>
+    /// <returns>The in-memory robot, or null if it has not connected since the server started.</returns>
+    public async Task<RobotCar?> ForceReleaseAsync(string carId)
+    {
+        var robot = GetRobot(carId);
+        if (robot != null)
+        {
+            robot.UserId = null;
+            robot.Status = string.IsNullOrEmpty(robot.ConnectionId) ? "offline" : "available";
+        }
+
+        await using var conn = await new DatabaseService(_config).GetConnectionAsync();
+        var cmd = new NpgsqlCommand("UPDATE ROBOT_CARS SET status='available', current_user_id=NULL WHERE car_id=@c", conn);
+        cmd.Parameters.AddWithValue("@c", carId);
+        await cmd.ExecuteNonQueryAsync();
+        return robot;
+    }
+
     public async Task<bool> DeployToUserRobotAsync(int userId, string codeText, string? filename)
     {
         var robot = await GetUserCarAsync(userId);

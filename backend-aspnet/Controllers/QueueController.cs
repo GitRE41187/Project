@@ -12,13 +12,15 @@ public class QueueController : ControllerBase
 {
     private readonly DatabaseService _db;
     private readonly AppTimeService _clock;
-    private readonly IHttpClientFactory _httpFactory;
+    private readonly BookingExpiryService _expiry;
+    private readonly ILogger<QueueController> _logger;
 
-    public QueueController(DatabaseService db, AppTimeService clock, IHttpClientFactory httpFactory)
+    public QueueController(DatabaseService db, AppTimeService clock, BookingExpiryService expiry, ILogger<QueueController> logger)
     {
         _db = db;
         _clock = clock;
-        _httpFactory = httpFactory;
+        _expiry = expiry;
+        _logger = logger;
     }
 
     private int? GetUserId()
@@ -160,24 +162,6 @@ public class QueueController : ControllerBase
         if (status == "done")
             return BadRequest(new { error = "Cannot cancel completed booking" });
 
-        if (status == "active")
-        {
-            var carCmd = new NpgsqlCommand("SELECT ip, port FROM ROBOT_CARS WHERE current_user_id = @uid LIMIT 1", conn);
-            carCmd.Parameters.AddWithValue("@uid", userId);
-            await using var carR = await carCmd.ExecuteReaderAsync();
-            if (await carR.ReadAsync())
-            {
-                var ip = carR.GetString(0);
-                var port = carR.GetInt32(1);
-                try
-                {
-                    var http = _httpFactory.CreateClient();
-                    await http.PostAsJsonAsync($"http://{ip}:{port}/stop", new { user_id = userId });
-                }
-                catch { /* ignore */ }
-            }
-        }
-
         var update = new NpgsqlCommand("UPDATE BOOKINGS SET status = 'cancelled' WHERE id = @id", conn);
         update.Parameters.AddWithValue("@id", bookingId);
         await update.ExecuteNonQueryAsync();
@@ -186,6 +170,20 @@ public class QueueController : ControllerBase
         log.Parameters.AddWithValue("@uid", userId);
         log.Parameters.AddWithValue("@bid", bookingId);
         await log.ExecuteNonQueryAsync();
+
+        if (status == "active")
+        {
+            // The user no longer has a live booking: stop their code and hand the robot back now
+            // instead of waiting for the next timed sweep.
+            try
+            {
+                await _expiry.SweepAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Release after cancelling booking {BookingId} failed; the timed sweep will retry", bookingId);
+            }
+        }
 
         return Ok(new { message = "Booking cancelled successfully" });
     }

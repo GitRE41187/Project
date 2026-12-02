@@ -19,6 +19,9 @@ builder.Services.AddSingleton<AppTimeService>();
 builder.Services.AddSingleton<RobotConnectionService>();
 builder.Services.AddSingleton<RobotCommandBrokerService>();
 builder.Services.AddSingleton<StaticCodesCatalogService>();
+// Registered as a singleton too, so controllers can trigger a sweep (e.g. right after a cancellation).
+builder.Services.AddSingleton<BookingExpiryService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BookingExpiryService>());
 builder.Services.AddHttpClient();
 builder.Services.AddSignalR();
 
